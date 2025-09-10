@@ -9,26 +9,17 @@ namespace SurvivalMirror
 
 		public static Vector3 ToVector(this MirrorMode mirror)
 		{
-			Vector3 vector = Vector3.Zero;
-			if (mirror != MirrorMode.X)
+			switch (mirror & ~MirrorMode.Offset)
 			{
-				if (mirror != MirrorMode.Y)
-				{
-					if (mirror == MirrorMode.Z)
-					{
-						vector = Vector3.Forward;
-					}
-				}
-				else
-				{
-					vector = Vector3.Up;
-				}
+				case MirrorMode.X:
+					return Vector3.Right;
+				case MirrorMode.Y:
+					return Vector3.Up;
+				case MirrorMode.Z:
+					return Vector3.Forward;
+				default:
+					return Vector3.Zero;
 			}
-			else
-			{
-				vector = Vector3.Right;
-			}
-			return vector;
 		}
 
 		public static MirrorMode ToMyMirror(this MySymmetryAxisEnum mirror)
@@ -199,21 +190,21 @@ namespace SurvivalMirror
                 center.X = value;
                 center.Y = bb.Center.Y / gridSize;
                 center.Z = bb.Center.Z / gridSize;
-                Utils.DrawPlane(grid.LocalCordsToWorld(center), m.Up * bb.HalfExtents.Y, m.Forward * bb.HalfExtents.Z, 255, 0, 0, 200);
+                Utils.DrawPlane(grid.LocalCordsToWorld(center), m.Up * bb.HalfExtents.Y, m.Forward * bb.HalfExtents.Z, 255, 0, 0, 90);
             }
             else if (mode.HasFlag(MirrorMode.Y))
             {
                 center.X = bb.Center.X / gridSize;
                 center.Y = value;
                 center.Z = bb.Center.Z / gridSize;
-                Utils.DrawPlane(grid.LocalCordsToWorld(center), m.Right * bb.HalfExtents.X, m.Forward * bb.HalfExtents.Z, 0, 255, 0, 200);
+                Utils.DrawPlane(grid.LocalCordsToWorld(center), m.Right * bb.HalfExtents.X, m.Forward * bb.HalfExtents.Z, 0, 255, 0, 90);
             }
             else if (mode.HasFlag(MirrorMode.Z))
             {
                 center.X = bb.Center.X / gridSize;
                 center.Y = bb.Center.Y / gridSize;
                 center.Z = value;
-                Utils.DrawPlane(grid.LocalCordsToWorld(center), m.Up * bb.HalfExtents.Y, m.Right * bb.HalfExtents.X, 0, 0, 255, 200);
+                Utils.DrawPlane(grid.LocalCordsToWorld(center), m.Up * bb.HalfExtents.Y, m.Right * bb.HalfExtents.X, 0, 0, 255, 90);
             }
 
         }

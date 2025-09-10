@@ -23,7 +23,7 @@ namespace SurvivalMirror
         private static MyEasyNetworkManager network = new MyEasyNetworkManager(32158);
 
         private bool useMirror;
-        private MirrorMode mirrorMode = MirrorMode.None | MirrorMode.Offset;
+        private MirrorMode mirrorMode = MirrorMode.None;
 
         private Dictionary<IMyCubeGrid, Mirror> mirrors = new Dictionary<IMyCubeGrid, Mirror>();
 
@@ -113,32 +113,26 @@ namespace SurvivalMirror
                 IMyCubeGrid grid = block.CubeGrid;
                 Mirror mirror = mirrors[block.CubeGrid];
 
-                Vector3I blockPos = block.Min;
-                Vector3I mirrorPos = MirrorUtils.GetMirrorBlockPos(mirror.Mode, (int)mirror.Val, ref blockPos);
-
-                Vector3 min = block.Min * grid.GridSize - new Vector3(grid.GridSize / 2f);
-                Vector3 max = block.Max * grid.GridSize + new Vector3(grid.GridSize / 2f);
-                BoundingBox boundingBox = new BoundingBox(min, max);
-                if (boundingBox.Size.X > 1f * grid.GridSize || boundingBox.Size.Y > 1f * grid.GridSize || boundingBox.Size.Z > 1f * grid.GridSize)
-                {
-                    Utils.Notify("Multiblocks are not supported as of right now, full support coming soon:tm:", 5000, "Red");
-                }
-                
-                TryAddMirrorBlock(mirrorPos, block);
-
+                TryAddMirrorBlock(block);
             }
         }
 
         //Why cant I get the construction stockpile for the first goddamn item of a Block
         private List<IMySlimBlock> neighborTest = new List<IMySlimBlock>();
-        private void TryAddMirrorBlock(Vector3I pos, IMySlimBlock block)
+        private void TryAddMirrorBlock(IMySlimBlock block)
         {
             Mirror mirror = mirrors[block.CubeGrid];
-            if (block.CubeGrid.CanAddCube(pos))
+            var mirrorMin = block.Min;
+            MirrorUtils.GetMirrorBlockPos(mirror.Mode, (int)mirror.Val, ref mirrorMin);
+            var mirrorMax = block.Max;
+            MirrorUtils.GetMirrorBlockPos(mirror.Mode, (int)mirror.Val, ref mirrorMax);
+            var isMultiblock = mirrorMin != mirrorMax;
+
+            if (block.CubeGrid.CanAddCubes(mirrorMin, mirrorMax))
             {
                 //change pos
                 MyObjectBuilder_CubeBlock mirrorBuilder = block.GetObjectBuilder(true);
-                mirrorBuilder.Min = new SerializableVector3I(pos.X, pos.Y, pos.Z);
+                mirrorBuilder.Min = new SerializableVector3I(mirrorMin.X, mirrorMin.Y, mirrorMin.Z);
                 mirrorBuilder.EntityId = 0;
 
                 //re orientate the block across the mirror
@@ -165,25 +159,44 @@ namespace SurvivalMirror
                 mirrorBuilder.BlockOrientation.Forward = Base6Directions.GetForward(rot);
                 mirrorBuilder.BlockOrientation.Up = Base6Directions.GetUp(rot);
 
+                //Check inventory
+                MyComponentDefinition comp = MyCubeBuilder.Static.CurrentBlockDefinition.Components[0].Definition;
+                VRage.Game.ModAPI.Ingame.MyItemType type = new VRage.Game.ModAPI.Ingame.MyItemType(comp.Id.TypeId.ToString(), comp.Id.SubtypeName);
+                if (!Session.Player.Character.GetInventory().ContainItems(2, type))
+                {
+                    Utils.Notify("Cannot place mirror block! missing: " + type.SubtypeId, 3000, "Red");
+                    return;
+                }
+
                 //add block and check pos if full
                 IMySlimBlock b = block.CubeGrid.AddBlock(mirrorBuilder, false);
                 if (b != null)
                 {
                     neighborTest.Clear();
                     b.GetNeighbours(neighborTest);
-                    if (neighborTest.Count != 0 && 
-                        (b.CubeGrid.IsStatic || !b.IsInVoxel()) && 
+                }
+                if (isMultiblock && (b == null || neighborTest.Count == 0))
+                {
+                    // Multiblocks sometimes need to be added the other way around
+                    if (b != null)
+                    {
+                        b.CubeGrid.RemoveBlock(b, false);
+                    }
+                    mirrorBuilder.Min = new SerializableVector3I(mirrorMax.X, mirrorMax.Y, mirrorMax.Z);
+                    b = block.CubeGrid.AddBlock(mirrorBuilder, false);
+                    // Utils.Notify("Trying other one");
+                    if (b != null)
+                    {
+                        neighborTest.Clear();
+                        b.GetNeighbours(neighborTest);
+                    }
+                }
+                if (b != null)
+                {
+                    if (neighborTest.Count != 0 &&
+                        (b.CubeGrid.IsStatic || !b.IsInVoxel()) &&
                         !b.IsInEntity())
                     {
-                        //Check inventory
-                        MyComponentDefinition comp = MyCubeBuilder.Static.CurrentBlockDefinition.Components[0].Definition;
-                        VRage.Game.ModAPI.Ingame.MyItemType type = new VRage.Game.ModAPI.Ingame.MyItemType(comp.Id.TypeId.ToString(), comp.Id.SubtypeName);
-                        if (!Session.Player.Character.GetInventory().ContainItems(2, type))
-                        {
-                            Utils.Notify("Cannot place mirror block! missing: " + type.SubtypeId, 3000, "Red");
-                            return;
-                        }
-
                         MyObjectBuilder_PhysicalObject objectBuilder = (MyObjectBuilder_PhysicalObject)MyObjectBuilderSerializer.CreateNewObject(comp.Id);
                         Session.Player.Character.GetInventory().RemoveItemsOfType(1, objectBuilder);
 
@@ -192,7 +205,15 @@ namespace SurvivalMirror
                         return;
 
                     }
-                    b.CubeGrid.RemoveBlock(b, false);
+                    else
+                    {
+                        Utils.Notify("Failed to place mirrored block (no neighbors)" + (isMultiblock ? ", maybe multiblock limitation" : ""), 3000, "Red");
+                        b.CubeGrid.RemoveBlock(b, false);
+                    }
+                }
+                else
+                {
+                    Utils.Notify("Failed to place mirrored block (no room)" + (isMultiblock ? ", maybe multiblock limitation" : ""), 3000, "Red");
                 }
             }
         }
@@ -228,11 +249,11 @@ namespace SurvivalMirror
                                     color = "Green";
                                     break;
                             }
-                            Utils.Notify("Mirror select mode set to the " + (mirrorMode & ~MirrorMode.Offset).ToString() + " axis", 2000, color);
+                            Utils.Notify("Previewing Mirror: " + (mirrorMode & ~MirrorMode.Offset).ToString() + (mirrorMode.HasFlag(MirrorMode.Offset) ? " Offset" : "") + " axis. RightClick to confirm", 2000, color);
                         }
                         else
                         {
-                            Utils.Notify("Mirror select set to none", 1000);
+                            Utils.Notify("Mirror preview set to none", 1000);
                         }
                     }
 
@@ -240,17 +261,23 @@ namespace SurvivalMirror
                     {
                         mirrorMode = MirrorMode.None;
                         useMirror = !useMirror;
-                        Utils.Notify((useMirror ? "Enabled" : "Disabled") + " mirror mode", 1000, "Green");
+                        IHitInfo hit = GetGridHit();
+                        if (useMirror && (hit == null || mirrors.GetValueOrDefault(hit.HitEntity as IMyCubeGrid).Mode == MirrorMode.None))
+                        {
+                            Utils.Notify("No mirrors placed. Press M to cycle through preview axises", 1000, "Green");
+                        }
+                        else
+                        {
+                            Utils.Notify((useMirror ? "Enabled" : "Disabled") + " mirror mode", 1000, "Green");
+                        }
                     }
 
                     if (MyAPIGateway.Input.IsNewKeyPressed(MyKeys.RightButton))
                     {
                         if (useMirror && mirrorMode != MirrorMode.None)
                         {
-                            IHitInfo hit;
-                            MyAPIGateway.Physics.CastRay(Session.Camera.WorldMatrix.Translation, Session.Camera.WorldMatrix.Translation + (Session.Camera.WorldMatrix.Forward * 15), out hit);
-
-                            if (hit != null && hit.HitEntity != null && hit.HitEntity is IMyCubeGrid)
+                            IHitInfo hit = GetGridHit();
+                            if (hit != null)
                             {
                                 IMyCubeGrid grid = hit.HitEntity as IMyCubeGrid;
                                 int value = MirrorUtils.GetMirrorValue(grid.WorldToGridInteger(hit.Position - (hit.Normal * .01f)), mirrorMode);
@@ -269,14 +296,17 @@ namespace SurvivalMirror
 
                 if (useMirror)
                 {
-                    IHitInfo hit;
-                    MyAPIGateway.Physics.CastRay(Session.Camera.WorldMatrix.Translation, Session.Camera.WorldMatrix.Translation + (Session.Camera.WorldMatrix.Forward * 15), out hit);
-
-                    if (hit != null && hit.HitEntity != null && hit.HitEntity is IMyCubeGrid)
+                    IHitInfo hit = GetGridHit();
+                    if (hit != null)
                     {
                         IMyCubeGrid grid = hit.HitEntity as IMyCubeGrid;
                         if (mirrors.ContainsKey(grid))
                         {
+                            if (MyAPIGateway.Input.IsNewKeyPressed(MyKeys.LeftButton))
+                            {
+                                mirrorMode = MirrorMode.None;
+                            }
+
                             Mirror mirror = mirrors[grid];
                             MirrorUtils.DrawSymmetryPlanes(mirror.Mode, (int)mirror.Val, grid);
 
@@ -285,7 +315,7 @@ namespace SurvivalMirror
                                 int val = MirrorUtils.GetMirrorValue(grid.WorldToGridInteger(hit.Position - (hit.Normal * .01f)), mirrorMode);
                                 MirrorUtils.DrawSymmetryPlanes(mirrorMode, val, grid);
                             }
-                            else if(mirror.Mode != MirrorMode.None)
+                            if (mirror.Mode != MirrorMode.None)
                             {
                                 Vector3D worldPos;
                                 MyCubeBuilder.Static.GetAddPosition(out worldPos);
@@ -307,13 +337,13 @@ namespace SurvivalMirror
 
         private void RotateMirrorMode()
         {
-            if (!mirrorMode.HasFlag(MirrorMode.Offset))
+            if (mirrorMode != MirrorMode.None && !mirrorMode.HasFlag(MirrorMode.Offset))
             {
                 mirrorMode ^= MirrorMode.Offset;
             }
             else
             {
-                mirrorMode ^= MirrorMode.Offset;
+                mirrorMode &= ~MirrorMode.Offset;
                 switch ((int)mirrorMode)
                 {
                     case (int)MirrorMode.None:
@@ -326,11 +356,22 @@ namespace SurvivalMirror
                         mirrorMode = MirrorMode.Z;
                         break;
                     case (int)MirrorMode.Z:
-                        mirrorMode = MirrorMode.None | MirrorMode.Offset;
+                        mirrorMode = MirrorMode.None;
                         break;
                 }
             }
         }
 
+        IHitInfo GetGridHit()
+        {
+            IHitInfo hit;
+            MyAPIGateway.Physics.CastRay(Session.Camera.WorldMatrix.Translation, Session.Camera.WorldMatrix.Translation + (Session.Camera.WorldMatrix.Forward * 15), out hit);
+
+            if (hit != null && hit.HitEntity != null && hit.HitEntity is IMyCubeGrid)
+            {
+                return hit;
+            }
+            return null;
+        }
     }
 }
